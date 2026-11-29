@@ -35,6 +35,11 @@ spec:
                 configMapKeyRef:
                   key: JAEGER_ENDPOINT
                   name: app-config
+            - name: WEB_ALLOWED_ORIGINS
+              valueFrom:
+                configMapKeyRef:
+                  key: WEB_ALLOWED_ORIGINS
+                  name: app-config
             - name: RABBITMQ_URI
               valueFrom:
                 secretKeyRef:

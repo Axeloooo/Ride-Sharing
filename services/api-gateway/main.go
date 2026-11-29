@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +18,9 @@ import (
 var (
 	httpAddr    = env.GetString("HTTP_ADDR", ":8081")
 	rabbitmqUri = env.GetString("RABBITMQ_URI", "amqp://guest:guest@rabbitmq:5672/")
+	// allowedOrigins is the comma-separated list of web origins allowed to call the gateway
+	// from a browser (CORS and WebSocket origin check).
+	allowedOrigins = strings.Split(env.GetString("WEB_ALLOWED_ORIGINS", "http://localhost:3000"), ",")
 )
 
 func main() {

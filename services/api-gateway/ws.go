@@ -2,17 +2,52 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"ride-sharing/services/api-gateway/grpc_clients"
 	"ride-sharing/shared/contracts"
 	"ride-sharing/shared/messaging"
 	"ride-sharing/shared/proto/driver"
+
+	"github.com/gorilla/websocket"
 )
 
 var (
-	connManager = messaging.NewConnectionManager()
+	connManager = messaging.NewConnectionManager(allowedOrigins)
 )
+
+// registerConnection adds conn under userID. If the ID already has an open connection the
+// new one is closed instead, so it cannot take over the existing socket.
+func registerConnection(userID string, conn *websocket.Conn) bool {
+	if err := connManager.Add(userID, conn); err != nil {
+		_ = conn.WriteMessage(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "user already connected"))
+		return false
+	}
+	return true
+}
+
+var errInvalidTripResponse = errors.New("trip response must contain a tripID")
+
+// buildDriverTripResponse builds the accept/decline message for trip-service. Only the trip
+// ID is read from the client; the driver is the one driver-service registered for this
+// connection, so a client cannot respond as another driver.
+func buildDriverTripResponse(clientData json.RawMessage, registeredDriver *driver.Driver) (messaging.DriverTripResponseData, error) {
+	var data messaging.DriverTripResponseClientData
+	if err := json.Unmarshal(clientData, &data); err != nil {
+		return messaging.DriverTripResponseData{}, err
+	}
+
+	if data.TripID == "" || registeredDriver == nil || registeredDriver.GetId() == "" {
+		return messaging.DriverTripResponseData{}, errInvalidTripResponse
+	}
+
+	return messaging.DriverTripResponseData{
+		TripID: data.TripID,
+		Driver: registeredDriver,
+	}, nil
+}
 
 func handleRidersWebSocket(w http.ResponseWriter, r *http.Request, rb *messaging.RabbitMQ) {
 	conn, err := connManager.Upgrade(w, r)
@@ -29,8 +64,10 @@ func handleRidersWebSocket(w http.ResponseWriter, r *http.Request, rb *messaging
 		return
 	}
 
-	connManager.Add(userID, conn)
-	defer connManager.Remove(userID)
+	if !registerConnection(userID, conn) {
+		return
+	}
+	defer connManager.Remove(userID, conn)
 
 	queues := []string{
 		messaging.NotifyRiderNoDriversFoundQueue,
@@ -78,7 +115,9 @@ func handleDriversWebSocket(w http.ResponseWriter, r *http.Request, rb *messagin
 		return
 	}
 
-	connManager.Add(userID, conn)
+	if !registerConnection(userID, conn) {
+		return
+	}
 
 	ctx := r.Context()
 
@@ -88,7 +127,7 @@ func handleDriversWebSocket(w http.ResponseWriter, r *http.Request, rb *messagin
 	}
 
 	defer func() {
-		connManager.Remove(userID)
+		connManager.Remove(userID, conn)
 
 		driverService.Client.UnregisterDriver(ctx, &driver.RegisterDriverRequest{
 			DriverID:    userID,
@@ -151,9 +190,21 @@ func handleDriversWebSocket(w http.ResponseWriter, r *http.Request, rb *messagin
 		case contracts.DriverCmdLocation:
 			continue
 		case contracts.DriverCmdTripAccept, contracts.DriverCmdTripDecline:
+			response, err := buildDriverTripResponse(driverMsg.Data, driverData.Driver)
+			if err != nil {
+				log.Printf("Invalid %s message from driver %s: %v", driverMsg.Type, userID, err)
+				continue
+			}
+
+			data, err := json.Marshal(response)
+			if err != nil {
+				log.Printf("Error marshaling trip response: %v", err)
+				continue
+			}
+
 			if err := rb.PublishMessage(ctx, driverMsg.Type, contracts.AmqpMessage{
 				OwnerID: userID,
-				Data:    driverMsg.Data,
+				Data:    data,
 			}); err != nil {
 				log.Printf("Error publishing message to RabbitMQ: %v", err)
 			}
