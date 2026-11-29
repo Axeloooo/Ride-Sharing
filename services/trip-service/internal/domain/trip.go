@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	tripTypes "ride-sharing/services/trip-service/pkg/types"
 	"ride-sharing/shared/types"
 
@@ -17,7 +18,23 @@ type TripModel struct {
 	Status   string             `bson:"status"`
 	RideFare *RideFareModel     `bson:"ridefare"`
 	Driver   *pb.TripDriver     `bson:"driver"`
+	// OfferedDriverID is the driver that driver-service offered this trip to.
+	// Only that driver may accept or decline the trip while it is pending.
+	OfferedDriverID string `bson:"offeredDriverId,omitempty"`
 }
+
+const (
+	TripStatusPending  = "pending"
+	TripStatusAccepted = "accepted"
+)
+
+var (
+	// ErrInvalidDriverResponse is returned for accept/decline messages that are missing data.
+	ErrInvalidDriverResponse = errors.New("invalid driver response")
+	// ErrTripNotOfferedToDriver is returned when a driver responds to a trip that is not
+	// pending or was not offered to them.
+	ErrTripNotOfferedToDriver = errors.New("trip is not pending or was not offered to this driver")
+)
 
 func (t *TripModel) ToProto() *pb.Trip {
 	return &pb.Trip{
@@ -35,7 +52,14 @@ type TripRepository interface {
 	SaveRideFare(ctx context.Context, fare *RideFareModel) error
 	GetRideFareByID(ctx context.Context, fareID string) (*RideFareModel, error)
 	GetTripByID(ctx context.Context, id string) (*TripModel, error)
-	UpdateTrip(ctx context.Context, tripID string, status string, driver *pbd.Driver) error
+	// SetTripOffer records which driver a pending trip was offered to.
+	SetTripOffer(ctx context.Context, tripID, driverID string) error
+	// AcceptTrip atomically moves a trip from pending to accepted, but only if it was
+	// offered to driver.Id. Returns ErrTripNotOfferedToDriver otherwise.
+	AcceptTrip(ctx context.Context, tripID string, driver *pb.TripDriver) error
+	// ClearTripOffer atomically removes the offer of a pending trip, but only if it was
+	// offered to driverID. Returns ErrTripNotOfferedToDriver otherwise.
+	ClearTripOffer(ctx context.Context, tripID, driverID string) error
 }
 
 type TripService interface {
@@ -45,5 +69,7 @@ type TripService interface {
 	GenerateTripFares(ctx context.Context, fares []*RideFareModel, userID string, route *tripTypes.OsrmApiResponse) ([]*RideFareModel, error)
 	GetAndValidateFare(ctx context.Context, fareID, UserID string) (*RideFareModel, error)
 	GetTripByID(ctx context.Context, id string) (*TripModel, error)
-	UpdateTrip(ctx context.Context, tripID string, status string, driver *pbd.Driver) error
+	RecordTripOffer(ctx context.Context, tripID, driverID string) error
+	AcceptTrip(ctx context.Context, tripID string, driver *pbd.Driver) (*TripModel, error)
+	DeclineTrip(ctx context.Context, tripID, driverID string) (*TripModel, error)
 }

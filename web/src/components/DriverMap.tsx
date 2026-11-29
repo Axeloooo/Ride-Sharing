@@ -77,8 +77,6 @@ export const DriverMap = ({ packageSlug }: { packageSlug: CarPackageSlug }) => {
       type: TripEvents.DriverTripAccept,
       data: {
         tripID: requestedTrip.id,
-        riderID: requestedTrip.userID,
-        driver: driver,
       }
     })
 
@@ -96,8 +94,6 @@ export const DriverMap = ({ packageSlug }: { packageSlug: CarPackageSlug }) => {
       type: TripEvents.DriverTripDecline,
       data: {
         tripID: requestedTrip.id,
-        riderID: requestedTrip.userID,
-        driver: driver,
       }
     })
 

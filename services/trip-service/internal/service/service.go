@@ -31,7 +31,7 @@ func (s *service) CreateTrip(ctx context.Context, fare *domain.RideFareModel) (*
 	t := &domain.TripModel{
 		ID:       primitive.NewObjectID(),
 		UserId:   fare.UserID,
-		Status:   "pending",
+		Status:   domain.TripStatusPending,
 		RideFare: fare,
 		Driver:   &trip.TripDriver{},
 	}
@@ -161,6 +161,45 @@ func (s *service) GetTripByID(ctx context.Context, id string) (*domain.TripModel
 	return s.repo.GetTripByID(ctx, id)
 }
 
-func (s *service) UpdateTrip(ctx context.Context, tripID string, status string, driver *pbd.Driver) error {
-	return s.repo.UpdateTrip(ctx, tripID, status, driver)
+// RecordTripOffer stores which driver a pending trip was offered to, so that only that
+// driver can accept or decline it.
+func (s *service) RecordTripOffer(ctx context.Context, tripID, driverID string) error {
+	if tripID == "" || driverID == "" {
+		return domain.ErrInvalidDriverResponse
+	}
+	return s.repo.SetTripOffer(ctx, tripID, driverID)
+}
+
+// AcceptTrip assigns the driver to the trip. It only succeeds while the trip is pending and
+// was offered to this driver, so a trip cannot be taken by another driver or re-accepted.
+// It returns the stored trip after the update.
+func (s *service) AcceptTrip(ctx context.Context, tripID string, driver *pbd.Driver) (*domain.TripModel, error) {
+	if tripID == "" || driver == nil || driver.GetId() == "" {
+		return nil, domain.ErrInvalidDriverResponse
+	}
+
+	if err := s.repo.AcceptTrip(ctx, tripID, &trip.TripDriver{
+		Id:             driver.GetId(),
+		Name:           driver.GetName(),
+		CarPlate:       driver.GetCarPlate(),
+		ProfilePicture: driver.GetProfilePicture(),
+	}); err != nil {
+		return nil, err
+	}
+
+	return s.repo.GetTripByID(ctx, tripID)
+}
+
+// DeclineTrip withdraws the offer made to driverID. It only succeeds while the trip is
+// pending and was offered to this driver. It returns the stored trip.
+func (s *service) DeclineTrip(ctx context.Context, tripID, driverID string) (*domain.TripModel, error) {
+	if tripID == "" || driverID == "" {
+		return nil, domain.ErrInvalidDriverResponse
+	}
+
+	if err := s.repo.ClearTripOffer(ctx, tripID, driverID); err != nil {
+		return nil, err
+	}
+
+	return s.repo.GetTripByID(ctx, tripID)
 }
