@@ -73,6 +73,7 @@ func main() {
 
 	driverConsumer := events.NewDriverConsumer(rabbitmq, svc)
 	go driverConsumer.Listen()
+	go driverConsumer.ListenForOffers()
 
 	grcpServer := grpcserver.NewServer(tracing.WithTracingInterceptors()...)
 

@@ -4,11 +4,12 @@ import (
 	"context"
 	"fmt"
 	"ride-sharing/services/trip-service/internal/domain"
-	pbd "ride-sharing/shared/proto/driver"
 	pb "ride-sharing/shared/proto/trip"
+	"sync"
 )
 
 type inmemRepository struct {
+	mu        sync.Mutex
 	trips     map[string]*domain.TripModel
 	rideFares map[string]*domain.RideFareModel
 }
@@ -21,16 +22,22 @@ func NewInmemRepository() *inmemRepository {
 }
 
 func (r *inmemRepository) CreateTrip(ctx context.Context, trip *domain.TripModel) (*domain.TripModel, error) {
-	r.trips[string(trip.ID.Hex())] = trip
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.trips[trip.ID.Hex()] = trip
 	return trip, nil
 }
 
 func (r *inmemRepository) SaveRideFare(ctx context.Context, f *domain.RideFareModel) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.rideFares[f.ID.Hex()] = f
 	return nil
 }
 
 func (r *inmemRepository) GetRideFareByID(ctx context.Context, fareID string) (*domain.RideFareModel, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	fare, exists := r.rideFares[fareID]
 	if !exists {
 		return nil, fmt.Errorf("fare does not exist with ID: %s", fareID)
@@ -39,6 +46,8 @@ func (r *inmemRepository) GetRideFareByID(ctx context.Context, fareID string) (*
 }
 
 func (r *inmemRepository) GetTripByID(ctx context.Context, id string) (*domain.TripModel, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	trip, ok := r.trips[id]
 	if !ok {
 		return nil, nil
@@ -46,21 +55,36 @@ func (r *inmemRepository) GetTripByID(ctx context.Context, id string) (*domain.T
 	return trip, nil
 }
 
-func (r *inmemRepository) UpdateTrip(ctx context.Context, tripID string, status string, driver *pbd.Driver) error {
+func (r *inmemRepository) SetTripOffer(ctx context.Context, tripID, driverID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	trip, ok := r.trips[tripID]
-	if !ok {
-		return fmt.Errorf("trip not found with ID: %s", tripID)
+	if !ok || trip.Status != domain.TripStatusPending {
+		return domain.ErrTripNotOfferedToDriver
 	}
+	trip.OfferedDriverID = driverID
+	return nil
+}
 
-	trip.Status = status
-
-	if driver != nil {
-		trip.Driver = &pb.TripDriver{
-			Id:             driver.Id,
-			Name:           driver.Name,
-			CarPlate:       driver.CarPlate,
-			ProfilePicture: driver.ProfilePicture,
-		}
+func (r *inmemRepository) AcceptTrip(ctx context.Context, tripID string, driver *pb.TripDriver) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	trip, ok := r.trips[tripID]
+	if !ok || trip.Status != domain.TripStatusPending || trip.OfferedDriverID == "" || trip.OfferedDriverID != driver.GetId() {
+		return domain.ErrTripNotOfferedToDriver
 	}
+	trip.Status = domain.TripStatusAccepted
+	trip.Driver = driver
+	return nil
+}
+
+func (r *inmemRepository) ClearTripOffer(ctx context.Context, tripID, driverID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	trip, ok := r.trips[tripID]
+	if !ok || trip.Status != domain.TripStatusPending || trip.OfferedDriverID == "" || trip.OfferedDriverID != driverID {
+		return domain.ErrTripNotOfferedToDriver
+	}
+	trip.OfferedDriverID = ""
 	return nil
 }

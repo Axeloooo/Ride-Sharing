@@ -2,11 +2,10 @@ package repository
 
 import (
 	"context"
-	"fmt"
 
 	"ride-sharing/services/trip-service/internal/domain"
 	"ride-sharing/shared/db"
-	pbd "ride-sharing/shared/proto/driver"
+	pb "ride-sharing/shared/proto/trip"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -52,25 +51,77 @@ func (r *mongoRepository) GetTripByID(ctx context.Context, id string) (*domain.T
 	return &trip, nil
 }
 
-func (r *mongoRepository) UpdateTrip(ctx context.Context, tripID string, status string, driver *pbd.Driver) error {
+func (r *mongoRepository) SetTripOffer(ctx context.Context, tripID, driverID string) error {
 	_id, err := primitive.ObjectIDFromHex(tripID)
 	if err != nil {
-		return err
+		return domain.ErrTripNotOfferedToDriver
 	}
 
-	update := bson.M{"$set": bson.M{"status": status}}
+	filter := bson.M{"_id": _id, "status": domain.TripStatusPending}
+	update := bson.M{"$set": bson.M{"offeredDriverId": driverID}}
 
-	if driver != nil {
-		update["$set"].(bson.M)["driver"] = driver
-	}
-
-	result, err := r.db.Collection(db.TripsCollection).UpdateOne(ctx, bson.M{"_id": _id}, update)
+	result, err := r.db.Collection(db.TripsCollection).UpdateOne(ctx, filter, update)
 	if err != nil {
 		return err
 	}
 
-	if result.ModifiedCount == 0 {
-		return fmt.Errorf("trip not found: %s", tripID)
+	if result.MatchedCount == 0 {
+		return domain.ErrTripNotOfferedToDriver
+	}
+
+	return nil
+}
+
+// AcceptTrip is a single conditional update, so two concurrent accepts cannot both win and an
+// already-accepted trip cannot be overwritten.
+func (r *mongoRepository) AcceptTrip(ctx context.Context, tripID string, driver *pb.TripDriver) error {
+	_id, err := primitive.ObjectIDFromHex(tripID)
+	if err != nil || driver.GetId() == "" {
+		return domain.ErrTripNotOfferedToDriver
+	}
+
+	filter := bson.M{
+		"_id":             _id,
+		"status":          domain.TripStatusPending,
+		"offeredDriverId": driver.GetId(),
+	}
+	update := bson.M{"$set": bson.M{
+		"status": domain.TripStatusAccepted,
+		"driver": driver,
+	}}
+
+	result, err := r.db.Collection(db.TripsCollection).UpdateOne(ctx, filter, update)
+	if err != nil {
+		return err
+	}
+
+	if result.MatchedCount == 0 {
+		return domain.ErrTripNotOfferedToDriver
+	}
+
+	return nil
+}
+
+func (r *mongoRepository) ClearTripOffer(ctx context.Context, tripID, driverID string) error {
+	_id, err := primitive.ObjectIDFromHex(tripID)
+	if err != nil || driverID == "" {
+		return domain.ErrTripNotOfferedToDriver
+	}
+
+	filter := bson.M{
+		"_id":             _id,
+		"status":          domain.TripStatusPending,
+		"offeredDriverId": driverID,
+	}
+	update := bson.M{"$unset": bson.M{"offeredDriverId": ""}}
+
+	result, err := r.db.Collection(db.TripsCollection).UpdateOne(ctx, filter, update)
+	if err != nil {
+		return err
+	}
+
+	if result.MatchedCount == 0 {
+		return domain.ErrTripNotOfferedToDriver
 	}
 
 	return nil

@@ -47,6 +47,11 @@ func (c *tripEventConsumer) Listen() error {
 }
 
 func (c *tripEventConsumer) handleFindAndNotifyDrivers(ctx context.Context, payload messaging.TripEventData) error {
+	if payload.Trip == nil || payload.Trip.SelectedFare == nil {
+		log.Printf("Dropping trip event without trip data")
+		return nil
+	}
+
 	suitableIDs := c.service.FindAvailableDrivers(payload.Trip.SelectedFare.PackageSlug)
 
 	log.Printf("Found suitable drivers %v", len(suitableIDs))
@@ -62,14 +67,19 @@ func (c *tripEventConsumer) handleFindAndNotifyDrivers(ctx context.Context, payl
 	}
 
 	suitableDriverID := suitableIDs[0]
-	marshalledEvent, err := json.Marshal(suitableDriverID)
+	marshalledEvent, err := json.Marshal(messaging.DriverTripRequestData{
+		Trip:     payload.Trip,
+		DriverID: suitableDriverID,
+	})
 	if err != nil {
-		log.Printf("Failed to marshal suitableDriverID: %v", err)
+		log.Printf("Failed to marshal trip request: %v", err)
 		return err
 	}
 
+	// The offer goes to the chosen driver's connection; trip-service also records it so
+	// that only this driver can accept or decline the trip.
 	if err := c.rabbitmq.PublishMessage(ctx, contracts.DriverCmdTripRequest, contracts.AmqpMessage{
-		OwnerID: payload.Trip.UserID,
+		OwnerID: suitableDriverID,
 		Data:    marshalledEvent,
 	}); err != nil {
 		log.Printf("Failed to publish message to exchange: %v", err)
