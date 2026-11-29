@@ -78,10 +78,9 @@ interface DriverLocationRequest {
 
 interface DriverResponseToTripResponse {
   type: TripEvents.DriverTripAccept | TripEvents.DriverTripDecline;
+  // The gateway only reads tripID; the driver is taken from the server-side registration.
   data: {
     tripID: string;
-    riderID: string;
-    driver: Driver;
   };
 }
 
